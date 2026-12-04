@@ -236,7 +236,7 @@ private fun AppMark(size: Dp) {
     }
 }
 
-/** "Boks Remote", with "Remote" in the orange-to-pink of the logo's sound waves. */
+/** "Boks Remote", with "Remote" in the app's orange-to-pink. */
 @Composable
 private fun AppTitle(modifier: Modifier) {
     val waves = remember { Brush.linearGradient(listOf(Color(0xFFFF8A4C), Color(0xFFFF3D8B))) }

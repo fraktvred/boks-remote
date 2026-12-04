@@ -1,16 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The dark, faintly purple backdrop of docs/logo.svg. -->
+<!-- The backdrop of docs/logo.svg: dark navy, lit purple from below. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0"
+                android:endX="0" android:endY="108"
+                android:startColor="#FF1C2030" android:endColor="#FF07080C" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
             <gradient android:type="radial"
-                android:centerX="43.5" android:centerY="37.7" android:gradientRadius="74">
-                <item android:offset="0" android:color="#FF2E2330" />
-                <item android:offset="0.6" android:color="#FF1B1B1F" />
-                <item android:offset="1" android:color="#FF0E0E11" />
+                android:centerX="54" android:centerY="116.6" android:gradientRadius="86.4">
+                <item android:offset="0" android:color="#CC470FF4" />
+                <item android:offset="0.5" android:color="#24470FF4" />
+                <item android:offset="1" android:color="#00470FF4" />
             </gradient>
         </aapt:attr>
     </path>
