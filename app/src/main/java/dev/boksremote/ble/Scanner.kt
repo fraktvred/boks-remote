@@ -2,6 +2,7 @@ package dev.boksremote.ble
 
 import dev.boksremote.ScanPort
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
@@ -21,6 +22,9 @@ import kotlinx.coroutines.flow.update
 @SuppressLint("MissingPermission") // the UI starts scanning only after BLUETOOTH_SCAN is granted
 class Scanner(context: Context) : ScanPort {
     private val adapter = context.getSystemService(BluetoothManager::class.java).adapter
+
+    /** Kept across scans, unlike [results]: a connection made from an earlier scan reconnects with it. */
+    private val devices = java.util.concurrent.ConcurrentHashMap<String, BluetoothDevice>()
 
     private val _results = MutableStateFlow<Map<String, Advertisement>>(emptyMap())
     override val results: StateFlow<Map<String, Advertisement>> = _results
@@ -47,6 +51,7 @@ class Scanner(context: Context) : ScanPort {
                 serviceUuids = record?.serviceUuids?.map { it.uuid }.orEmpty(),
                 manufacturerData = mfr,
             ) ?: return
+            devices[ad.address] = result.device
             _results.update { it + (ad.address to ad) }
         }
 
@@ -105,7 +110,11 @@ class Scanner(context: Context) : ScanPort {
     /** Takes [address] off the results, for a device that has gone; a scan that finds it again puts it back. */
     override fun forget(address: String) = _results.update { it - address }
 
-    fun device(address: String) = adapter.getRemoteDevice(address)
+    /**
+     * The scanned device, which carries its address type. getRemoteDevice assumes a public address, so
+     * after Bluetooth restarts a Lightboks (random address) would be dialled at the wrong address forever.
+     */
+    fun device(address: String): BluetoothDevice = devices[address] ?: adapter.getRemoteDevice(address)
 
     private companion object {
         /** Devices that are on show up within a few seconds; after this a low-latency scan only costs battery. */

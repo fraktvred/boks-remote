@@ -1,6 +1,7 @@
 package dev.boksremote.ble
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -8,7 +9,10 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -56,11 +60,7 @@ class GattConnection(private val context: Context, private val device: Bluetooth
                 // Connected with an error status: fail now rather than wait out the connect timeout.
                 connectResult?.completeExceptionally(GattException("connection failed (status $status)"))
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                _state.value = Gatt.State.DISCONNECTED
-                connectResult?.completeExceptionally(GattException("connection failed (status $status)"))
-                pending?.completeExceptionally(GattException("disconnected"))
-                g.close()
-                if (gatt === g) gatt = null
+                lost(g, "connection failed (status $status)")
             }
         }
 
@@ -94,9 +94,31 @@ class GattConnection(private val context: Context, private val device: Bluetooth
         }
     }
 
+    private fun lost(g: BluetoothGatt, why: String) {
+        _state.value = Gatt.State.DISCONNECTED
+        connectResult?.completeExceptionally(GattException(why))
+        pending?.completeExceptionally(GattException("disconnected"))
+        g.close()
+        if (gatt === g) gatt = null
+    }
+
+    // Switching Bluetooth off kills the handle without an onConnectionStateChange, so without this
+    // the link would look up forever while every write fails with DeadObjectException.
+    private val adapterOff = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            val s = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            if (s == BluetoothAdapter.STATE_TURNING_OFF || s == BluetoothAdapter.STATE_OFF) gatt?.let { lost(it, "Bluetooth switched off") }
+        }
+    }
+    private var watching = false
+
     override suspend fun connect(timeoutMs: Long) {
         // A stale handle from an earlier session would otherwise stay registered with the stack.
         gatt?.let { it.disconnect(); it.close() }
+        if (!watching) {
+            context.registerReceiver(adapterOff, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+            watching = true
+        }
         _state.value = Gatt.State.CONNECTING
         val result = CompletableDeferred<Unit>()
         connectResult = result
@@ -111,6 +133,10 @@ class GattConnection(private val context: Context, private val device: Bluetooth
     }
 
     override fun disconnect() {
+        if (watching) {
+            context.unregisterReceiver(adapterOff)
+            watching = false
+        }
         gatt?.let { it.disconnect(); it.close() }
         gatt = null
         _state.value = Gatt.State.DISCONNECTED
