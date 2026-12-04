@@ -17,7 +17,6 @@ import dev.boksremote.speaker.MemoryKeyValue
 import dev.boksremote.speaker.PincodeStore
 import dev.boksremote.speaker.PrefsKeyValue
 import dev.boksremote.speaker.SpeakerController
-import dev.boksremote.speaker.Stage
 import dev.boksremote.speaker.WakeLockKeepAwake
 import dev.boksremote.speaker.Workspace
 import kotlinx.coroutines.CoroutineScope
@@ -56,8 +55,6 @@ class BoksApp : Application() {
     private val _bridged = MutableStateFlow<SpeakerController?>(null)
     /** The Lightboks the DMX bridge drives; it stays connected, open or not, until the bridge stops. */
     private val bridged: SpeakerController? get() = _bridged.value
-    /** The bridged light, lent by its Stage. */
-    private var lease: Stage.Lease? = null
 
     /** The bridge's light keeps trying for as long as it runs; Cycle's, a while, then Cycle stops. */
     private val held: StateFlow<Map<SpeakerController, Hold>> by lazy {
@@ -219,11 +216,12 @@ class BoksApp : Application() {
     /** Starts the bridge on [light], which must be its Stage's scene light, as the open Lightboks is. */
     private fun startBridge(light: SpeakerController) {
         stopBridge()
-        // The bridge drives the scene light; it stops if the light stops being it.
-        val lease = workspaceOf(light).stage.takeIf { it.light.value === light }?.lend(onEnd = { stopBridge(restoreScene = false) }) ?: return
-        this.lease = lease
+        // The bridge drives the scene light; it stops if the light stops being it. Lent again after a hand-back.
+        val stage = workspaceOf(light).stage
+        val lend = { stage.takeIf { it.light.value === light }?.lend(onEnd = { stopBridge(restoreScene = false) }) }
+        val lease = lend() ?: return
         _bridged.value = light
-        bridge.start(_dmxConfig.value, lease)
+        bridge.start(_dmxConfig.value, lease, lend)
     }
 
     /**
@@ -231,12 +229,8 @@ class BoksApp : Application() {
      * light is being left. A light the bridge alone held is let go by the list.
      */
     fun stopBridge(restoreScene: Boolean = true) {
-        val lease = lease
-        this.lease = null
         _bridged.value = null
-        if (bridge.status.value.running) bridge.stop()
-        // Already ended if the light stopped being the scene light meanwhile.
-        lease?.end(restore = restoreScene)
+        if (bridge.status.value.running) bridge.stop(restoreScene)
     }
 
     /** Stops whatever drives the light from the background: the bridge, Cycle and Sleep fade. */

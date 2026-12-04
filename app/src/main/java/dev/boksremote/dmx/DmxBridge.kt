@@ -2,6 +2,7 @@ package dev.boksremote.dmx
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import android.os.SystemClock
 import android.util.Log
 import dev.boksremote.speaker.Stage
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,7 @@ import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 enum class DmxProtocol(val label: String, val universes: IntRange) {
@@ -33,11 +35,19 @@ enum class DmxProtocol(val label: String, val universes: IntRange) {
     val firstUniverse get() = universes.first
 }
 
+/** What the light does once DMX has stopped for [DmxBridge.QUIET_MS]. */
+enum class DmxSilence(val label: String) {
+    HOLD("Hold last look"),
+    /** The scene comes back until DMX returns, say when Fraktvlizer closes. */
+    SCENE("Back to scene"),
+}
+
 data class DmxConfig(
     val protocol: DmxProtocol = DmxProtocol.ARTNET,
     val universe: Int = DmxProtocol.ARTNET.firstUniverse,
     val startAddress: Int = 1,
     val personality: LightboksPersonality = LightboksPersonality.FULL,
+    val onSilence: DmxSilence = DmxSilence.HOLD,
 )
 
 data class DmxStatus(
@@ -52,6 +62,8 @@ data class DmxStatus(
     val networkError: String? = null,
     /** Cleared by the next successful write to the light. */
     val lightError: String? = null,
+    /** DMX went quiet and [DmxSilence.SCENE] gave the light back; the next packet takes it again. */
+    val handedBack: Boolean = false,
 )
 
 /**
@@ -67,25 +79,34 @@ class DmxBridge(private val context: Context, private val scope: CoroutineScope)
     /** Changes whenever the socket must be re-opened: protocol, or the sACN multicast group. */
     private val binding = MutableStateFlow(Binding(DmxProtocol.ARTNET, null))
     private var session: Job? = null
+    @Volatile private var sessionScope: CoroutineScope? = null
+    /** The light as the bridge drives it: its lease and sender, or none while handed back. */
+    private var driving: Job? = null
     @Volatile private var lease: Stage.Lease? = null
     @Volatile private var sender: LookSender? = null
+    /** Borrows the light again after a hand-back; null when it is no longer the scene light. */
+    private var lend: () -> Stage.Lease? = { null }
+    @Volatile private var lastPacketAt = 0L
+    private val retaking = AtomicBoolean()
     private val packetCount = AtomicInteger()
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
     private data class Binding(val protocol: DmxProtocol, val sacnUniverse: Int?)
 
-    fun start(config: DmxConfig, lease: Stage.Lease) {
+    fun start(config: DmxConfig, lease: Stage.Lease, lend: () -> Stage.Lease?) {
         stop()
-        val sender = LookSender(lease.output, lease.light.state)
-        this.lease = lease
-        this.sender = sender
+        this.lend = lend
         this.config = config
+        lastPacketAt = 0L
+        // A retake queued as the last session was cancelled never cleared it.
+        retaking.set(false)
         binding.value = bindingFor(config)
         lastFrame = null
         _status.value = DmxStatus(running = true, addresses = LocalNetwork.addresses().map { it.text })
         acquireWifiLocks()
         session = scope.launch {
+            sessionScope = this
             // A protocol or sACN-universe change re-opens the socket. Not collectLatest: it starts each block
             // undispatched, and receive() blocks without ever suspending, so the next value was never collected.
             launch {
@@ -95,9 +116,37 @@ class DmxBridge(private val context: Context, private val scope: CoroutineScope)
                     receiver = launch(Dispatchers.IO) { receive(b) }
                 }
             }
+            launch { measureRate() }
+            launch { handBackWhenQuiet() }
+            drive(lease)
+        }
+    }
+
+    private fun drive(lease: Stage.Lease) {
+        val sender = LookSender(lease.output, lease.light.state)
+        this.lease = lease
+        this.sender = sender
+        _status.value.look?.let(sender::want)
+        _status.update { it.copy(handedBack = false) }
+        driving = sessionScope?.launch {
             launch { sender.run() }
             launch { sender.sending.collect { s -> _status.update { it.copy(reconnecting = s.reconnecting, lightError = s.error) } } }
-            launch { measureRate() }
+        }
+    }
+
+    /** Ends the lease, which puts the scene back, but keeps listening; the next packet takes the light again. */
+    private suspend fun handBackWhenQuiet() {
+        while (currentCoroutineContext().isActive) {
+            delay(1000)
+            val quiet = lastPacketAt != 0L && SystemClock.elapsedRealtime() - lastPacketAt >= QUIET_MS
+            if (config.onSilence != DmxSilence.SCENE || !quiet) continue
+            val lease = lease ?: continue
+            driving?.cancel()
+            driving = null
+            this.lease = null
+            sender = null
+            lease.end(restore = true)
+            _status.update { it.copy(handedBack = true, reconnecting = false, lightError = null) }
         }
     }
 
@@ -109,15 +158,21 @@ class DmxBridge(private val context: Context, private val scope: CoroutineScope)
         lastFrame?.takeIf { it.universe == new.universe }?.let { onLook(new.personality.map(it, new.startAddress)) }
     }
 
-    fun stop() {
+    /** [restoreScene]: the scene in use goes back on the light; false when the light is being left. */
+    fun stop(restoreScene: Boolean = true) {
         session?.cancel()
         session = null
-        // An effect left running is stopped as the lease ends.
-        lease = null
+        sessionScope = null
+        driving = null
+        val lease = lease
+        this.lease = null
         sender = null
+        lend = { null }
         multicastLock?.takeIf { it.isHeld }?.release()
         wifiLock?.takeIf { it.isHeld }?.release()
-        _status.update { it.copy(running = false, packetsPerSecond = 0, reconnecting = false) }
+        _status.update { it.copy(running = false, packetsPerSecond = 0, reconnecting = false, handedBack = false) }
+        // An effect left running is stopped as the lease ends; already ended if the light stopped being the scene light.
+        lease?.end(restore = restoreScene)
     }
 
     private fun bindingFor(c: DmxConfig) = Binding(c.protocol, c.universe.takeIf { c.protocol == DmxProtocol.SACN })
@@ -210,10 +265,18 @@ class DmxBridge(private val context: Context, private val scope: CoroutineScope)
         } ?: return
         if (frame.universe != c.universe) return
         packetCount.incrementAndGet()
+        lastPacketAt = SystemClock.elapsedRealtime()
         lastFrame = frame
         val source = packet.address?.hostAddress
         if (_status.value.source != source) _status.update { it.copy(source = source) }
         onLook(c.personality.map(frame, c.startAddress))
+        if (lease == null && retaking.compareAndSet(false, true)) {
+            // Handed back: borrow the light again, on the main thread like every Stage change.
+            sessionScope?.launch(Dispatchers.Main) {
+                retaking.set(false)
+                if (lease == null) lend()?.let(::drive)
+            } ?: retaking.set(false)
+        }
     }
 
     private fun onLook(look: LightLook) {
@@ -229,6 +292,7 @@ class DmxBridge(private val context: Context, private val scope: CoroutineScope)
         val lightName = lease?.light?.state?.value?.name ?: "Lightboks"
         val s = _status.value
         val report = when {
+            s.handedBack -> "Waiting for DMX, $lightName back on its scene"
             s.reconnecting -> "Reconnecting to $lightName"
             s.packetsPerSecond > 0 -> "Bridging to $lightName"
             else -> "Waiting for DMX"
@@ -268,5 +332,7 @@ class DmxBridge(private val context: Context, private val scope: CoroutineScope)
         private const val TAG = "DmxBridge"
         private const val RECEIVE_TIMEOUT_MS = 250
         private const val INTERFACE_CHECK_MS = 3_000L
+        /** Silence after which [DmxSilence.SCENE] gives the light back (user, 2026-12-04). */
+        const val QUIET_MS = 10_000L
     }
 }

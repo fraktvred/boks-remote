@@ -29,9 +29,10 @@ data class Sending(val reconnecting: Boolean = false, val error: String? = null)
  *
  * The Lightboks keeps its active palette across a reboot (tested 2026-10-12: a palette sent by the
  * bridge was still active after SystemService.PowerOff{REBOOT}), so each palette write may cost a
- * flash write. Colours are therefore only sent once they have held for [COLOR_SETTLE_MS], and at
- * most every [PALETTE_MIN_INTERVAL_MS]: a fade sends its end colour, not every step, while snaps and
- * chase steps still go through. A light that drops gets everything again once it is back.
+ * flash write. Colours are therefore sent at most every [PALETTE_MIN_INTERVAL_MS], the newest at the
+ * time: a fade goes out in steps of that and always ends on its last colour. Waiting for colours to
+ * hold still instead (150 ms, before 2026-12-04) kept a moving picture, as Fraktvlizer sends, from
+ * ever reaching the light. A light that drops gets everything again once it is back.
  */
 class LookSender(
     private val output: LightOutput,
@@ -39,13 +40,11 @@ class LookSender(
     private val clock: Clock = Clock.ELAPSED,
 ) {
     private val desired = MutableStateFlow<LightLook?>(null)
-    @Volatile private var colorsChangedAt = 0L
     private val _sending = MutableStateFlow(Sending())
     val sending: StateFlow<Sending> = _sending
 
     /** The look to show now; from any thread. */
     fun want(look: LightLook) {
-        if (look.colors != desired.value?.colors) colorsChangedAt = clock.now()
         desired.value = look
     }
 
@@ -80,8 +79,7 @@ class LookSender(
                         sentMode = want.mode
                     }
                     want.colors != sentColors -> {
-                        val earliest = maxOf((lastPaletteAt ?: Long.MIN_VALUE / 2) + PALETTE_MIN_INTERVAL_MS, colorsChangedAt + COLOR_SETTLE_MS)
-                        val wait = earliest - clock.now()
+                        val wait = (lastPaletteAt ?: Long.MIN_VALUE / 2) + PALETTE_MIN_INTERVAL_MS - clock.now()
                         if (wait > 0) {
                             // Anything else that changes meanwhile is sent first.
                             withTimeoutOrNull(wait) { awaitChange(want) }
@@ -132,7 +130,6 @@ class LookSender(
         private const val TAG = "LookSender"
         private val UNKNOWN = Any()
         const val PALETTE_MIN_INTERVAL_MS = 250L
-        const val COLOR_SETTLE_MS = 150L
         /** After a failed write. */
         const val RETRY_MS = 500L
         val PALETTE_ID_A: UUID = UUID.fromString("b0c5d3a0-0d1e-4f7a-9c11-000000000d0a")

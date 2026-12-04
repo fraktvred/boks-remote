@@ -17,4 +17,4 @@ Open the Lightboks and use **DMX bridge**: the phone receives one Art-Net or sAC
 - **Mode:** 0–63 Chill · 64–127 Dance · 128–191 Rave · 192–255 Uplight (static colour).
 - **FX** (runs while held): 0–31 off · 32–87 Strobe · 88–143 Blackout · 144–199 Chase · 200–255 Sparkle.
 
-Dimmer, mode and FX follow as fast as Bluetooth allows. The light stores its palette across reboots, so each colour change may be a flash write. To spare the chip, a colour is only sent once it has held for 150 ms, and at most 4 times a second: fades jump to their end colour, while snaps and chase steps still go through. When the network goes quiet the light holds its last look.
+Dimmer, mode and FX follow as fast as Bluetooth allows. The light stores its palette across reboots, so each colour change may be a flash write. To spare the chip, colours go out at most 4 times a second, the newest each time: a fade moves in steps and always ends on its last colour. When the network goes quiet the light holds its last look, or, with **When DMX stops: Back to scene**, its scene and Cycle come back after 10 s until DMX returns, as when Fraktvlizer closes.

@@ -58,6 +58,8 @@ import dev.boksremote.dmx.DmxConfig
 import dev.boksremote.dmx.DmxProtocol
 import dev.boksremote.dmx.DmxStatus
 import dev.boksremote.dmx.LightboksPersonality
+import dev.boksremote.dmx.DmxBridge
+import dev.boksremote.dmx.DmxSilence
 
 @Composable
 fun DmxSection(bridge: BridgeControl) {
@@ -111,6 +113,7 @@ fun DmxSummary(bridge: BridgeControl) {
     Text(
         when {
             status.packetsPerSecond > 0 -> "Receiving $target from ${status.source}"
+            status.handedBack -> "Waiting for $target · back on its scene"
             status.addresses.isEmpty() -> "Running · no Wi-Fi or hotspot connection"
             else -> "Waiting for $target on ${status.addresses.first()}"
         },
@@ -167,6 +170,7 @@ private fun BridgeStatusCard(status: DmxStatus, config: DmxConfig) {
             Text(
                 when {
                     status.packetsPerSecond > 0 -> "Receiving ${status.packetsPerSecond} packets/s from ${status.source}"
+                    status.handedBack -> "Waiting for DMX · the light is back on its scene"
                     else -> "Waiting for DMX…"
                 },
                 style = MaterialTheme.typography.bodyMedium,
@@ -192,6 +196,14 @@ private fun ConfigEditor(config: DmxConfig, onChange: (DmxConfig) -> Unit) {
         }
         ControlLabel("Personality")
         Choice(LightboksPersonality.entries, config.personality, { it.label }) { onChange(config.copy(personality = it)) }
+        ControlLabel("When DMX stops")
+        Choice(DmxSilence.entries, config.onSilence, { it.label }) { onChange(config.copy(onSilence = it)) }
+        HintText(
+            when (config.onSilence) {
+                DmxSilence.HOLD -> "The light keeps its last look."
+                DmxSilence.SCENE -> "After ${DmxBridge.QUIET_MS / 1000} s without DMX the scene comes back; the next DMX takes the light again."
+            },
+        )
         Spacer(Modifier.size(4.dp))
         Row {
             NumberField("Universe", config.universe, config.protocol.universes, Modifier.weight(1f)) {
@@ -241,7 +253,7 @@ private fun ChannelMap(config: DmxConfig) {
                 HintText("FX: 0–31 off · 32–87 Strobe · 88–143 Blackout · 144–199 Chase · 200–255 Sparkle")
             }
             HintText(
-                "Colours are sent once they hold for 150 ms (max 4/s) to spare the light's flash memory, so fades jump to their end colour. Dimmer, mode and FX follow as fast as Bluetooth allows.",
+                "Colours are sent at most 4 times a second, the newest each time, to spare the light's flash memory. Dimmer, mode and FX follow as fast as Bluetooth allows.",
             )
         }
     }

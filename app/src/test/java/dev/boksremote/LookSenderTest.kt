@@ -68,15 +68,15 @@ class LookSenderTest {
     }
 
     @Test
-    fun theFirstLookGoesOutEffectDimmerModeThenColoursOnceTheyHaveSettled() = runTest {
+    fun theFirstLookGoesOutEffectDimmerModeThenColours() = runTest {
         val s = setup()
         s.sender.want(look(fx = LightFx.CHASE))
         after(1_000)
-        assertEquals(listOf("0 fx:CHASE", "0 dimmer:200", "0 mode:MEDIUM", "${LookSender.COLOR_SETTLE_MS} colors:#FF0000"), s.output.sent)
+        assertEquals(listOf("0 fx:CHASE", "0 dimmer:200", "0 mode:MEDIUM", "0 colors:#FF0000"), s.output.sent)
     }
 
     @Test
-    fun aFadeSendsItsEndColourNotEveryStep() = runTest {
+    fun aFadeGoesOutInSpacedStepsAndEndsOnItsLastColour() = runTest {
         val s = setup()
         s.sender.want(look(colors = red))
         after(1_000)
@@ -86,7 +86,8 @@ class LookSenderTest {
             after(25)
         }
         after(1_000)
-        assertEquals(listOf("colors:#FF0000", "colors:#00FF00"), s.output.sent.filter { "colors" in it }.map { it.substringAfter(' ') })
+        // Not all eight steps: the first at once, then the newest each interval, ending on green.
+        assertEquals(listOf("1000 colors:#0000FF", "1250 colors:#00FF00"), s.output.sent.filter { "colors" in it }.drop(1))
     }
 
     @Test
@@ -94,9 +95,9 @@ class LookSenderTest {
         val s = setup()
         s.sender.want(look(colors = red))
         after(1_000)
-        // Each colour held past the settle time, but faster than the spacing allows.
+        // Each colour held for a while, but changing faster than the spacing allows.
         s.sender.want(look(colors = blue))
-        after(LookSender.COLOR_SETTLE_MS)
+        after(150)
         s.sender.want(look(colors = green))
         after(1_000)
         val times = s.output.sent.filter { "colors" in it }.map { it.substringBefore(' ').toLong() }
@@ -106,15 +107,17 @@ class LookSenderTest {
     }
 
     @Test
-    fun aDimmerChangeGoesAheadOfColoursStillSettling() = runTest {
+    fun aDimmerChangeGoesAheadOfColoursWaitingForTheirSpacing() = runTest {
         val s = setup()
         s.sender.want(look(colors = red))
         after(1_000)
         s.sender.want(look(colors = blue))
         after(50)
-        s.sender.want(look(dimmer = 10, colors = blue))
+        s.sender.want(look(colors = green))
+        after(50)
+        s.sender.want(look(dimmer = 10, colors = green))
         after(1_000)
-        assertEquals(listOf("1050 dimmer:10", "1150 colors:#0000FF"), s.output.sent.drop(4))
+        assertEquals(listOf("1000 colors:#0000FF", "1100 dimmer:10", "1250 colors:#00FF00"), s.output.sent.drop(4))
     }
 
     @Test
