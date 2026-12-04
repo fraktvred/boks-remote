@@ -236,10 +236,14 @@ private fun AppMark(size: Dp) {
     }
 }
 
-/** "Boks Remote", with "Remote" in the app's orange-to-pink. */
+/** "Boks Remote", with "Remote" in the logo's purples, from its sound waves to the glow beneath. */
 @Composable
 private fun AppTitle(modifier: Modifier) {
-    val waves = remember { Brush.linearGradient(listOf(Color(0xFFFF8A4C), Color(0xFFFF3D8B))) }
+    // The glow's deep purple is too dark to read on the dark theme's page, so there it ends at the waves' purple.
+    val dark = isDark
+    val waves = remember(dark) {
+        Brush.linearGradient(if (dark) listOf(Color(0xFFB5A3FF), Color(0xFF8A6CFF)) else listOf(Color(0xFF8A6CFF), Color(0xFF470FF4)))
+    }
     Text(
         buildAnnotatedString {
             append("Boks ")

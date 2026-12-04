@@ -48,7 +48,7 @@ internal object Corners {
     val large = 16.dp
 }
 
-private val isDark: Boolean
+internal val isDark: Boolean
     @Composable get() = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
 /**
